@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- o relatório não busca nada fora deste endereço, e a linha abaixo garante isso -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; worker-src blob:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive,noai,noimageai">
+<meta name="tdm-reservation" content="1">
+<meta name="tdm-policy" content="https://joaogrosz.github.io/relatorio/tdm-policy.json">
+<meta name="theme-color" content="#0b2e21">
+<title>Relatório do imóvel</title>
+<meta property="og:title" content="Relatório do imóvel">
+<meta property="og:description" content="Abre só com o link completo.">
+<style>
+html,body{margin:0;height:100%;background:#0b2e21;color:#f3efe2;font:18px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{min-height:100%;box-sizing:border-box;display:grid;place-content:center;justify-items:center;gap:20px;padding:32px 24px;text-align:center}
+svg{width:132px;height:132px;overflow:visible}
+path{fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:3}
+.leito{stroke:#f3efe2;opacity:.22}
+.traco{stroke:#ffe34d;stroke-dasharray:0 100;transition:stroke-dasharray .25s linear}
+p{margin:0;max-width:30ch;text-wrap:balance}
+form{display:grid;gap:12px;width:min(320px,80vw)}
+label{font-weight:700}
+input,button{font:inherit;padding:12px 14px;border-radius:10px;border:2px solid #f3efe2;background:#0b2e21;color:inherit;box-sizing:border-box;width:100%}
+button{background:#f3efe2;color:#0b2e21;font-weight:700;cursor:pointer}
+:focus-visible{outline:3px solid #ffe34d;outline-offset:3px}
+[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){.traco{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<svg viewBox="0 0 100 100" aria-hidden="true" id="d"><path class="leito" d="M18 30 34 12l18 7 16-9 14 17-6 15 12 16-9 24-21-5-15 14-19-7 4-18L8 52Z"/><path class="traco" id="b" pathLength="100" d="M18 30 34 12l18 7 16-9 14 17-6 15 12 16-9 24-21-5-15 14-19-7 4-18L8 52Z"/></svg>
+<form id="f" hidden><label for="s">Senha do relatório</label><input id="s" type="password" autocomplete="off" required><button>Abrir</button></form>
+<p id="t" role="status">Abrindo o relatório</p>
+<noscript><p>Para abrir o relatório, ligue o JavaScript do navegador.</p></noscript>
+</main>
+<script>
+(async () => {
+  const $ = (i) => document.getElementById(i), te = new TextEncoder();
+  const diz = (s, fim) => { $('t').textContent = s; if (fim) $('d').setAttribute('hidden', ''); };
+  const chave = location.hash.slice(1);
+  if (!/^[1-9A-HJ-NP-Za-km-z]{24}$/.test(chave)) return diz('Este link veio incompleto. Peça de novo a quem mandou.', 1);
+  if (!self.DecompressionStream || !self.crypto?.subtle) return diz('Este navegador é antigo demais para abrir o relatório. Atualize o aparelho ou abra em outro.', 1);
+
+  // a chave está só no link; o endereço do arquivo sai dela, então o servidor nunca a vê
+  const base = await crypto.subtle.importKey('raw', te.encode(chave), 'HKDF', false, ['deriveBits']);
+  const tira = async (salt, info, bits) => new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info: te.encode(info) }, base, bits));
+  const id = [...await tira(new Uint8Array(0), 'endereco', 128)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+  let r, p;
+  try {
+    r = await fetch('p/' + id + '.bin', { cache: 'no-store' });
+    if (r.status === 404) return diz('Este link venceu ou foi cancelado. Peça um novo a quem mandou.', 1);
+    if (!r.ok) throw 0;
+    const total = +r.headers.get('content-length') || 0, le = r.body.getReader(), partes = [];
+    for (let veio = 0, x; !(x = await le.read()).done;) {
+      partes.push(x.value); veio += x.value.length;
+      if (total) { const c = Math.min(100, veio / total * 100); $('b').style.strokeDasharray = c + ' 100'; diz('Abrindo o relatório, ' + Math.round(c) + '%'); }
+    }
+    p = new Uint8Array(await new Blob(partes).arrayBuffer());
+  } catch { return diz('Não consegui baixar agora. Confira a internet e abra o link de novo.', 1); }
+
+  // começo do arquivo: marca (4), se pede senha (1), validade (4), sal (16), número único (12)
+  if (p.length < 60 || String.fromCharCode(...p.slice(0, 4)) !== 'REL1') return diz('O arquivo chegou com defeito. Abra o link de novo.', 1);
+  const topo = p.slice(0, 37), sal = p.slice(9, 25), iv = p.slice(25, 37), ate = new Date(new DataView(p.buffer).getUint32(5) * 1000);
+  if (ate < Date.now()) return diz('Este link venceu em ' + ate.toLocaleDateString('pt-BR') + '. Peça um novo a quem mandou.', 1);
+
+  const abre = async (senha) => {
+    let k = await tira(sal, 'conteudo', 256);
+    if (senha !== undefined) {
+      const s = await crypto.subtle.importKey('raw', te.encode(senha.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
+      const x = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: sal, iterations: 600000 }, s, 256));
+      k = k.map((v, i) => v ^ x[i]);
+    }
+    const c = await crypto.subtle.importKey('raw', k, 'AES-GCM', false, ['decrypt']);
+    const claro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: topo }, c, p.subarray(37));
+    return new Response(new Response(claro).body.pipeThrough(new DecompressionStream('gzip'))).text();
+  };
+  const mostra = (html) => {
+    history.replaceState = () => {};     // o índice do relatório trocaria a chave do endereço, e recarregar a página daria erro
+    document.open(); document.write(html); document.close();
+  };
+
+  if (!(p[4] & 1)) { try { return mostra(await abre()); } catch { return diz('O arquivo chegou com defeito. Abra o link de novo.', 1); } }
+  $('d').setAttribute('hidden', ''); $('f').hidden = false; diz(''); $('s').focus();
+  $('f').onsubmit = async (e) => {
+    e.preventDefault(); diz('Conferindo');
+    try { mostra(await abre($('s').value)); } catch { diz('A senha não confere.'); $('s').select(); }
+  };
+})();
+</script>
+</body>
+</html>
